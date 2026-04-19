@@ -1,3 +1,4 @@
+
 # TradePulse
 
 A real-time financial trading and risk management platform built as a learning project to understand how production trading systems actually work — from price simulation all the way to live order execution, WebSocket streaming, and risk monitoring.
@@ -27,7 +28,7 @@ TradePulse is split into two separate services that talk through Kafka:
 ```
 tradepulse/
 ├── tradesim/          ← Python / FastAPI — price simulator
-├── tradepulse-api/    ← TypeScript / ElysiaJS — main application
+├── tradepulse/    ← TypeScript / ElysiaJS — main application
 ├── docker-compose.yml ← PostgreSQL, TimescaleDB, Redis, Kafka
 └── README.md
 ```
@@ -58,61 +59,10 @@ When a browser wants live prices, it connects to TradePulse's WebSocket — not 
 
 ---
 
-## Architecture
+## Initial Architecture
+<img width="1141" height="771" alt="Screenshot 2026-04-19 232246" src="https://github.com/user-attachments/assets/e2c9d7f0-061f-407d-9744-3ded6cd382be" />
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                     Browser / Web Client                    │
-│         REST (orders, history) + WebSocket (live data)      │
-└─────────────────────┬───────────────────────────────────────┘
-                      │ only talks to TradePulse
-                      ▼
-┌─────────────────────────────────────────────────────────────┐
-│                TradePulse  :3000  (ElysiaJS)                │
-│                                                             │
-│  ┌─────────────┐  ┌──────────────┐  ┌───────────────────┐  │
-│  │  REST API   │  │  WS Server   │  │   Kafka Consumer  │  │
-│  │  /api/...   │  │  /ws         │  │   tick → Redis    │  │
-│  └──────┬──────┘  └──────┬───────┘  │   bar  → Tsdb     │  │
-│         │                │          │   GTT  checker     │  │
-│  ┌──────▼────────────────▼───────┐  └────────┬──────────┘  │
-│  │          Order Engine         │           │              │
-│  │  auth → validate → fill →     │           │              │
-│  │  wallet → DB transaction      │           │              │
-│  └───────────────────────────────┘           │              │
-└──────────────────────────────────────────────┼─────────────┘
-                                               │ consumes
-┌──────────────────────────────────────────────▼─────────────┐
-│                        Kafka  :29092                        │
-│   market-data.ticks  │  market-data.bars.1m  │  orders     │
-│   risk-alerts        │  dead-letters                        │
-└──────────────────────────────────────────────┬─────────────┘
-                                               ▲ produces
-┌──────────────────────────────────────────────┴─────────────┐
-│                   TradeSim  :8000  (FastAPI)                │
-│                                                             │
-│   GBM Engine → tick every 100ms per symbol                  │
-│   OHLCV Aggregator → 1m bars                               │
-│   Redis Writer → price:latest:{symbol}                     │
-└─────────────────────────────────────────────────────────────┘
-
-┌──────────────────┐  ┌──────────────────┐  ┌──────────────┐
-│   PostgreSQL     │  │  TimescaleDB     │  │    Redis     │
-│   :5432          │  │  :5433           │  │  :6379       │
-│                  │  │                  │  │              │
-│  users           │  │  ticks           │  │  price:      │
-│  wallets         │  │  ohlcv_bars      │  │  latest:*    │
-│  transactions    │  │  (hypertable)    │  │              │
-│  orders          │  │                  │  │  hot cache   │
-│  trades          │  │  continuous      │  │  sub-ms read │
-│  positions       │  │  aggregates      │  │              │
-│  gtt_orders      │  │  1m / 1h / 1d   │  │              │
-│  watchlists      │  │                  │  │              │
-│  price_alerts    │  │                  │  │              │
-└──────────────────┘  └──────────────────┘  └──────────────┘
-```
-
-### Data flow in plain English
+### Data flow 
 
 **Market data path (prices reaching the browser):**
 TradeSim generates a tick → publishes to Kafka → TradePulse Kafka consumer receives it → writes latest price to Redis → writes raw tick to TimescaleDB → for each browser client subscribed to that symbol, push the enriched tick via WebSocket.
@@ -205,74 +155,6 @@ Python is the right choice for the simulator because the math ecosystem (numpy, 
 
 ---
 
-## Kafka topics
-
-| Topic | Producer | Consumer | Purpose |
-|---|---|---|---|
-| `market-data.ticks` | TradeSim | TradePulse | Raw price ticks, every 100ms per symbol |
-| `market-data.bars.1m` | TradeSim | TradePulse | Completed 1-minute OHLCV bars |
-| `orders` | TradePulse order engine | TradePulse WS broadcaster, GTT checker | Fill events after order execution |
-| `risk-alerts` | TradePulse GTT checker | TradePulse WS broadcaster | Stop loss / TP trigger notifications |
-| `dead-letters` | Any consumer on failure | Ops monitoring | Failed messages after retry exhaustion |
-
----
-
-## API overview
-
-### Auth
-
-```
-POST /api/auth/register      Create account, returns JWT tokens
-POST /api/auth/login         Email + password login
-POST /api/auth/refresh       Exchange refresh token for new access token
-GET  /api/auth/me            Current user profile (requires auth)
-POST /api/auth/change-password
-```
-
-### Market data
-
-```
-GET /api/instruments                    List all tradeable instruments
-GET /api/market-data/:symbol/snapshot   Current price snapshot from Redis
-GET /api/market-data/:symbol/bars       Historical OHLCV bars from TimescaleDB
-                                        ?resolution=1m&limit=300
-```
-
-### Trading
-
-```
-POST /api/order              Place an order (market or limit)
-GET  /api/order              Order history
-GET  /api/position           Current open positions
-POST /api/position/close     Close a position
-POST /api/gtt                Create stop loss / take profit
-```
-
-### Wallet
-
-```
-GET  /api/wallet             Current balance
-GET  /api/wallet/transactions  Full transaction ledger
-POST /api/wallet/deposit     Add virtual funds
-```
-
-### WebSocket
-
-```
-ws://localhost:3000/ws
-
-Client sends:
-  { "action": "subscribe",   "symbol": "BTCUSD" }
-  { "action": "unsubscribe", "symbol": "BTCUSD" }
-
-Server pushes:
-  { "type": "tick",           "symbol": "BTCUSD", "price": 67043, "unrealized_pnl": 234.56 }
-  { "type": "bar",            "symbol": "BTCUSD", "resolution": "1m", "open": ..., "close": ... }
-  { "type": "order_fill",     "order_id": "...", "price": 67044, "qty": 0.1 }
-  { "type": "position_update","symbol": "BTCUSD", "qty": 0.1, "avg_cost": 67044 }
-  { "type": "gtt_triggered",  "symbol": "BTCUSD", "side": "sell", "price": 65000 }
-  { "type": "alert",          "symbol": "BTCUSD", "threshold": 70000 }
-```
 
 ---
 
@@ -334,12 +216,14 @@ bun run dev
 # TradePulse API:  http://localhost:3000
 # Swagger docs:    http://localhost:3000/swagger
 # WebSocket:       ws://localhost:3000/ws
+
+NOTE!-- Ensure the instrument registration to trade sim engine  @ startup happend 
 ```
 
 ### Environment variables
 
 ```bash
-# tradepulse-api/.env
+# tradepulse/.env
 
 NODE_ENV=development
 PORT=3000
@@ -364,6 +248,8 @@ JWT_SECRET="replace-with-a-real-secret-at-least-32-characters-long"
 
 # CORS
 CORS_ORIGIN="http://localhost:5173"
+
+will add the rest later 
 ```
 
 ---
