@@ -1,0 +1,116 @@
+
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+
+
+
+enum AssetClass {
+  crypto
+  equity
+  forex
+}
+
+enum KycStatus {
+  pending
+  documents_uploaded
+  approved
+  rejected
+}
+
+/*
+Just wanted to try to use uuid7 , but its not needed in this projects usecase , we are using int incremental id
+as pk , and just used uuid7 as a public ,its of no use.
+why we wanted to use incremental id :>
+Ultra-low latency lookups 
+Heavy JOINs
+Single DB
+Monolith
+
+uuid7
+- 4x storage waste
+- 75% slower queries
+- Complex schema (int + UUID fields)
+- Overkill for non-sharded app
+
+
+when will be uuid7 usefull >
+ Multi-region sharding
+ Microservices (independent ID generation)
+ Event sourcing (time-ordered events)
+
+
+for the first to table user and instrument we will use the uuid7 
+other set >dbgenerated("gen_random_uuid()" )
+*/
+
+
+model Instrument {
+  id            Int        @id @default(autoincrement())
+  publicId      String     @unique @default(dbgenerated("uuidv7()")) @db.Uuid @map("public_id")
+  symbol        String     @unique @db.VarChar(20)
+  baseCurrency  String     @db.VarChar(10) @map("base_currency")
+  quoteCurrency String     @db.VarChar(10) @map("quote_currency")
+  assetClass    AssetClass @map("asset_class")
+  displayName   String?    @db.VarChar(100) @map("display_name")
+  tickSize      Decimal    @default(0.01) @db.Decimal(20, 8) @map("tick_size")
+  lotSize       Decimal    @default(1) @db.Decimal(20, 8) @map("lot_size")
+  minQuantity   Decimal    @default(0.001) @db.Decimal(20, 8) @map("min_quantity")
+  maxQuantity   Decimal    @default(1000000) @db.Decimal(20, 8) @map("max_quantity")
+  maxLeverage   Decimal    @default(1.0) @db.Decimal(5, 2) @map("max_leverage")
+  isActive      Boolean    @default(true) @map("is_active")
+  tradingHours  Json?      @map("trading_hours")
+  simulationConfig  Json? @map("simulation_config")
+  marginRate    Decimal    @default(1.0) @db.Decimal(5, 4) @map("margin_rate")
+  createdAt     DateTime   @default(now()) @db.Timestamptz(6) @map("created_at")
+
+  @@map("instruments")
+}
+
+
+
+model User {
+  id           Int       @id @default(autoincrement())
+  publicId     String    @unique @default(dbgenerated("uuidv7()")) @db.Uuid @map("public_id")
+  email        String    @unique @db.VarChar(255)
+  passwordHash String    @db.VarChar(255) @map("password_hash")
+  fullName     String?   @db.VarChar(255) @map("full_name")
+  kycStatus    KycStatus @default(pending) @map("kyc_status")
+  kycDocuments Json?     @map("kyc_documents")
+
+  isSuperAdmin Boolean   @default(false)
+  isActive     Boolean   @default(true) @map("is_active")
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6) @map("created_at")
+  updatedAt    DateTime  @updatedAt @db.Timestamptz(6) @map("updated_at")
+
+  sessions    Session[]  @relation("UserSessions")
+
+  @@map("users")
+}
+
+//from here we will use normal uuid
+// External queries 
+// await db.user.findUnique({ where: { publicId } });
+
+model Session {
+  id        Int      @id @default(autoincrement()) 
+  publicId  String   @unique @default(dbgenerated("gen_random_uuid()"))
+  userId    Int
+  expiresAt DateTime
+  data      Json?    // Optional extra data
+  
+  user     User @relation("UserSessions", fields: [userId], references: [id])
+
+
+
+
+  @@unique([id])
+  @@index([expiresAt])
+}
