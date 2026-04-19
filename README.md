@@ -307,4 +307,4 @@ This project was built to develop real-world backend engineering skills. Specifi
 
 ## What this is not
 
-This is a simulated paper trading platform. No real money moves. No real exchange connections. Prices are mathematically generated, not sourced from live markets. The system is designed to be architecturally realistic, not production-deployed. Building this teaches you the patterns used in real trading systems without the regulatory and infrastructure complexity of working with actual financial instruments.
+This is a simulated paper trading platform. No real money moves. No real exchange connections. Prices are mathematically generated, not sourced from live markets. The system is designed to be architecturally realistic, not production-deployed.
